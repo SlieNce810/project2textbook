@@ -1,0 +1,13 @@
+[package]
+name = "rust-jobs-practice"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "rust_jobs"
+path = "answer.rs"
+
+[[test]]
+name = "contract"
+path = "../tests/contract.rs"

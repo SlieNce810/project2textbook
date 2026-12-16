@@ -1,0 +1,4 @@
+interface:
+  display_name: "项目逆向教材"
+  short_description: "沿真实执行路径读源码，复盘工程决策，用分级实验验证独立实现能力"
+  default_prompt: "用 $project-to-textbook 把当前项目写成中文源码教材，结合 Git 历史和测试解释工程取舍，并设计可独立验收的复现实验。"

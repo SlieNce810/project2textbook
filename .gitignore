@@ -1,3 +1,4 @@
 __pycache__/
 *.py[cod]
 /examples/rust-jobs/target/
+/examples/rust-jobs/practice/target/
