@@ -67,7 +67,40 @@ def git(root, *args):
     return result.stdout.decode("utf-8", "surrogateescape")
 
 
-def changes(root, since):
+def history(root, base, head):
+    """List every commit reachable from head but not base, including merged branches."""
+    left, right = map(int, git(
+        root, "rev-list", "--left-right", "--count", f"{base}...{head}", "--"
+    ).split())
+    # Do not filter the walk by path. --relative limits paths, preserving merge
+    # commits, empty commits and changes outside a selected subdirectory.
+    log = git(
+        root, "log", "--reverse", "--topo-order", "--no-color", "--no-show-signature",
+        "--no-notes", "--format=%x00%H %P", "--diff-merges=first-parent", "--relative",
+        "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv",
+        f"{base}..{head}", "--",
+    )
+    commits = []
+    # Git terminates names with NUL. An extra NUL before each header separates
+    # records without treating spaces, tabs or newlines in filenames as delimiters.
+    for record in log.removeprefix("\0").split("\0\0"):
+        if not record:
+            continue
+        header, _, files = record.partition("\0")
+        commit, *parents = header.split()
+        paths = list(filter(None, files.removeprefix("\n").split("\0")))
+        commits.append({"commit": commit, "parents": parents, "paths": paths})
+    if len(commits) != right:
+        raise ValueError(f"提交清单不完整，预计 {right} 条，读取到 {len(commits)} 条")
+    return {
+        "shallow": git(root, "rev-parse", "--is-shallow-repository").strip() == "true",
+        "base_only_count": left,
+        "commit_count": right,
+        "commits": commits,
+    }
+
+
+def changes(root, since, include_history=False):
     def commit(ref):
         return git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
 
@@ -87,6 +120,9 @@ def changes(root, since):
         "unstaged": unstaged,
         "untracked": names("ls-files", "-z", "--others", "--exclude-standard"),
     }
+    if include_history:
+        report["base_to_head"] = names(*diff, base, head)
+        report.update(history(root, base, head))
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
@@ -153,6 +189,7 @@ def main():
     setup.add_argument("--agents", action="store_true", help="同时追加项目 AGENTS.md 规则")
     delta = commands.add_parser("changes", help="列出 Git 基线到工作树的候选变更")
     delta.add_argument("--since", required=True, help="上次教材的源码提交")
+    delta.add_argument("--history", action="store_true", help="逐提交列出文件，区分 HEAD 与工作树")
     audit = commands.add_parser("check", help="检查教材入口、相对链接及源码行号范围")
     audit.add_argument("--book", default="docs/learning", help="相对项目根目录的教材目录")
     for command in (setup, delta, audit):
@@ -165,7 +202,7 @@ def main():
         if args.command == "init":
             init(root, args.agents)
         elif args.command == "changes":
-            changes(root, args.since)
+            changes(root, args.since, args.history)
         else:
             return check(root, args.book)
     except (ValueError, OSError, RuntimeError) as exc:

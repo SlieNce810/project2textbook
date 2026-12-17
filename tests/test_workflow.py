@@ -28,6 +28,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result
 
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Example", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
+            cwd=self.root, encoding="utf-8",
+        ).strip()
+
     def test_init_preserves_notes_and_existing_instructions(self):
         rules = self.root / "AGENTS.md"
         original = "# 指南\r\n请保留本行".encode("utf-8")
@@ -90,15 +97,23 @@ class WorkflowTests(unittest.TestCase):
         for link in ("x.md", "../../other.png", "README.md#L3-L1"):
             self.assertIn(link, result.stderr)
 
+    def test_check_finds_a_stale_reference_in_an_unchanged_volume(self):
+        book = self.root / "docs/learning"
+        second = book / "02"
+        second.mkdir(parents=True)
+        (book / "README.md").write_text("[volume](02/README.md)", encoding="utf-8")
+        (second / "README.md").write_text("[entry](../../../api.rs#L2)", encoding="utf-8")
+        source = self.root / "api.rs"
+        source.write_bytes(b"trait\nimpl\n")
+        self.run_tool("check")
+        source.write_bytes(b"trait\n")
+        result = self.run_tool("check", expected=1)
+        self.assertIn(str(Path("02/README.md")), result.stderr)
+        self.assertIn("api.rs#L2", result.stderr)
+
     @unittest.skipUnless(shutil.which("git"), "requires Git")
     def test_changes_tracks_renames_staged_unstaged_and_untracked(self):
-        def git(*args):
-            return subprocess.check_output(
-                ["git", "-c", "user.name=Example", "-c", "user.email=test@example.invalid",
-                 "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
-                cwd=self.root, encoding="utf-8",
-            ).strip()
-
+        git = self.git
         git("init", "-q")
         child = self.root / "module"
         child.mkdir()
@@ -123,6 +138,78 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(report["unstaged"], ["lib.rs"])
         self.assertEqual(report["untracked"], ["说明.md"])
         self.run_tool("changes", "--since", "unknown-revision", expected=2)
+
+    @unittest.skipUnless(shutil.which("git"), "requires Git")
+    def test_history_preserves_reverts_and_separates_worktree_from_head(self):
+        git = self.git
+        git("init", "-q")
+        src = self.root / "库 接口.rs"
+        src.write_bytes(b"direct\n")
+        git("add", ".")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        src.write_bytes(b"trait\n")
+        git("commit", "-qam", "invert dependency")
+        change = git("rev-parse", "HEAD")
+        src.write_bytes(b"direct\n")
+        git("commit", "-qam", "restore")
+        restore = git("rev-parse", "HEAD")
+        preset = self.root / "preset.toml"
+        preset.write_bytes(b"on\n")
+        git("add", ".")
+        git("commit", "-qm", "split build preset")
+        preset.unlink()
+        (self.root / "notes.md").touch()
+
+        report = json.loads(self.run_tool("changes", "--since", base, "--history").stdout)
+        self.assertEqual(report["commit_count"], 3)
+        self.assertEqual(report["base_only_count"], 0)
+        self.assertFalse(report["shallow"])
+        self.assertEqual(report["base_to_head"], [preset.name])
+        self.assertEqual(report["base_to_worktree"], [])
+        self.assertEqual(report["unstaged"], [preset.name])
+        self.assertEqual(report["untracked"], ["notes.md"])
+        self.assertEqual([(c["commit"], c["paths"]) for c in report["commits"]], [
+            (change, [src.name]), (restore, [src.name]), (report["head"], [preset.name]),
+        ])
+        empty = json.loads(self.run_tool("changes", "--since", "HEAD", "--history").stdout)
+        self.assertEqual(empty["commits"], [])
+        self.assertEqual(empty["unstaged"], [preset.name])
+
+    @unittest.skipUnless(shutil.which("git"), "requires Git")
+    def test_history_keeps_merge_and_side_branch_in_a_subdirectory(self):
+        git = self.git
+        git("init", "-q", "-b", "main")
+        git("commit", "--allow-empty", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-qb", "side")
+        module = self.root / "module"
+        module.mkdir()
+        (module / "feature.rs").touch()
+        git("add", ".")
+        git("commit", "-qm", "add feature")
+        side = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        (self.root / "outside").touch()
+        git("add", ".")
+        git("commit", "-qm", "outside module")
+        main = git("rev-parse", "HEAD")
+        diverged = json.loads(self.run_tool("changes", "--since", side, "--history").stdout)
+        self.assertEqual(diverged["base_only_count"], 1)
+        self.assertEqual(diverged["commit_count"], 1)
+        git("merge", "--no-ff", "--no-edit", "side")
+        git("commit", "--allow-empty", "-qm", "empty")
+
+        data = self.run_tool("changes", "--since", base, "--history", "--root", "module")
+        report = json.loads(data.stdout)
+        commits = {c["commit"]: c for c in report["commits"]}
+        self.assertEqual(len(commits), 4)
+        self.assertEqual(commits[side]["paths"], ["feature.rs"])
+        self.assertEqual(commits[main]["paths"], [])
+        self.assertEqual(commits[report["head"]]["paths"], [])
+        merge = commits[git("rev-parse", "HEAD^")]
+        self.assertEqual(merge["parents"], [main, side])
+        self.assertEqual(merge["paths"], ["feature.rs"])
 
     def test_missing_history_is_not_reported_as_no_changes(self):
         result = self.run_tool("changes", "--since", "HEAD", expected=2)

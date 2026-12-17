@@ -53,6 +53,16 @@ $project-to-textbook 为当前项目接入长期工程学习记录，保留已�
 在 docs/engineering/ 初始化四类记录。以后记录关键决策、调试证据和实测结果。
 ```
 
+### 审计多卷教材
+
+```text
+$project-to-textbook 只审计 docs/learning/，先不要改文件。
+从各卷基线逐提交核查到 HEAD，再核对暂存、未暂存和未跟踪的改动。
+重点找跨模块解耦带来的遗漏。逐卷列出证据、缺口和建议，最后检查全书链接与行号。
+```
+
+例如，平台实现已改成可替换接口，启动卷却仍写着直接调用。审计会沿依赖关系回查启动卷、平台卷和对应实验，并区分已提交的接口改动与只在本地生效的配置。只审查时保留教材原文。
+
 ### 更新、练习和验收
 
 ```text
@@ -70,22 +80,24 @@ $project-to-textbook 根据我提交的练习实现和验收结果，找一个�
 | [工程记录](.agents/skills/project-to-textbook/references/engineering.md) | `docs/engineering/` 下的 DECISIONS、DEBUGGING、TECHNIQUES、EXPERIMENTS 四份 Markdown | 保留实际考虑的选择、失败原因和验证结果 |
 | [教材编排](.agents/skills/project-to-textbook/references/textbook.md) | `docs/learning/README.md`、知识地图和十章内容 | 从问题建模、架构、选型和调用链读到源码、语言特性、底层机制与复盘 |
 | [复现实验](.agents/skills/project-to-textbook/references/labs.md) | 预测题、最小对照、独立实现、验收和综合考核 | 先写预测，再动手，最后改变需求检验迁移能力 |
-| [增量维护](.agents/skills/project-to-textbook/references/update.md) | 版本基线、变更影响、更新后的章节和待验证项 | 代码变化后按引用与调用关系追查影响 |
+| [同步审计与增量维护](.agents/skills/project-to-textbook/references/update.md) | 逐提交清单、分卷影响、版本状态和待验证项 | 追溯前置解耦，只更新受影响内容，改动后校验全书 |
 
 教材区分 **源码确认、运行验证、已记录决策、推断、待验证**。没有 Git 历史时保留证据缺口。只做教学时默认保留业务源码。生成全书不会自动把长期规则写入项目，只有要求持续接入时才合并 [AGENTS.md 片段](.agents/skills/project-to-textbook/assets/engineering-instructions.md)。
 
 ## 本地工具与验证
 
-核心教学由 Codex 完成。可选的 Python 3.9+ 脚本仅用标准库，负责初始化、列出变更和检查教材链接。在目标项目根目录执行，将 `<skill>` 替换成技能目录。Windows 终端可用 `python -X utf8` 运行。
+核心教学由 Codex 完成。随附的 Python 3.9+ 脚本仅用标准库，负责初始化、列出变更和检查教材链接。在目标仓库根目录执行，将 `<skill>` 替换成技能目录。Windows 终端可用 `python -X utf8` 运行。
 
 ```sh
 python "<skill>/scripts/workflow.py" init --root .
 python "<skill>/scripts/workflow.py" init --root . --agents
-python "<skill>/scripts/workflow.py" changes --root . --since HEAD~1
+python "<skill>/scripts/workflow.py" changes --root . --since HEAD~1 --history
 python "<skill>/scripts/workflow.py" check --root .
 ```
 
-前两条任选一条。`--agents` 额外写入长期规则，已有同类要求时先检查是否需要手动合并。`changes` 需要 Git，将示例中的 `HEAD~1` 换成教材实际基线。`check` 会检查常规本地 Markdown 链接和源码行号范围，语义与结论仍需回到源码核实。
+- 初始化时前两条任选一条。`--agents` 额外写入长期规则，已有同类要求时先检查是否需要手动合并。
+- `changes` 需要 Git。把 `HEAD~1` 换成教材实际基线。`--history` 额外列出每次提交的文件、基线到 HEAD 的净变化，以及浅克隆和历史分叉提示。即使一次改动随后被撤销，也能在提交清单中找到它。省略此选项可快速查看工作树概况。
+- `check` 会检查全部卷的常规本地 Markdown 链接和源码行号范围。教材修改后运行至零报错，再回到源码核对符号和语义。脚本无法判断某个重构是否影响某一卷，这部分由 Codex 结合实际差异分析。
 
 从本仓库根目录验证脚本、样书与 Rust 参考实现。仅 Rust 样例需要 Cargo 和链接器，无第三方 crate。
 
